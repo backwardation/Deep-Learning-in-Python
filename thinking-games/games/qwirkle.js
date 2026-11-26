@@ -182,19 +182,20 @@
       btns.play.disabled = !myTurn || !tentative.length || swapMode; btns.recall.disabled = !myTurn || !tentative.length;
       btns.swap.disabled = !myTurn || (st.bag.length === 0) || !!tentative.length; btns.swap.textContent = swapMode ? (swapSel.size ? 'Confirm swap' : 'Cancel swap') : 'Swap tiles';
       btns.hint.disabled = !myTurn || swapMode; btns.pass.disabled = !myTurn || st.bag.length > 0 || !!tentative.length; btns.pass.title = 'You can pass when the bag is empty and you have no play.';
-      coach.innerHTML = myTurn ? '<b>Think first:</b> which placement gives you the best opportunity for your next move?' : '&nbsp;';
+      if (myTurn && tentative.length) { const ev = evaluate(st.board, tentative); coach.innerHTML = ev.ok ? `<span class="preview">✓ This play scores ${ev.score} point${ev.score === 1 ? '' : 's'}.</span> Can you add another tile to score more?` : `<span class="preview bad">✗ Not yet:</span> ${ev.reason}`; }
+      else coach.innerHTML = myTurn ? '<b>Think first:</b> which placement gives you the best opportunity for your next move?' : '&nbsp;';
       drawBoard(); drawHand();
     }
     function place(x, y) {
       if (!humanTurn() || over || busy || selTile < 0 || swapMode) return;
-      const tile = handNow()[selTile]; tentative.push({ x, y, tile }); selTile = -1; hintPlay = null; note = ''; refresh();
+      const tile = handNow()[selTile]; tentative.push({ x, y, tile }); Games.sound('select'); selTile = -1; hintPlay = null; note = ''; refresh();
     }
     function submit() {
       const r = evaluate(st.board, tentative);
-      if (!r.ok) { note = '⚠ ' + r.reason; refresh(); return; }
+      if (!r.ok) { note = '⚠ ' + r.reason; Games.sound('error'); refresh(); return; }
       note = ''; apply(commit(st, tentative, r.score), `+${r.score} points`); tentative = [];
     }
-    function apply(next, text) { st = next; hintPlay = null; selTile = -1; swapMode = false; swapSel.clear(); note = text || ''; refresh(); if (!(st.over || st.passes >= n * 2)) setTimeout(aiTurn, 50); else refresh(); }
+    function apply(next, text) { Games.sound(next.last && next.last.length ? (next.last.length >= 3 ? 'good' : 'move') : 'select'); st = next; hintPlay = null; selTile = -1; swapMode = false; swapSel.clear(); note = text || ''; refresh(); if (!(st.over || st.passes >= n * 2)) setTimeout(aiTurn, 50); else refresh(); }
     function toggleSwap() {
       if (!swapMode) { swapMode = true; swapSel.clear(); selTile = -1; refresh(); return; }
       if (swapSel.size) { const hh = handNow(), tiles = [...swapSel].map((i) => hh[i]); apply(swap(st, tiles), 'You swapped tiles.'); } else { swapMode = false; refresh(); }

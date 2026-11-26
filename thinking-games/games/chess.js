@@ -133,10 +133,25 @@
     return v;
   }
   const order = (ms) => ms.sort((a, b) => (VAL[(b.cap || ' ')[1]] || 0) * 10 - (VAL[(a.cap || ' ')[1]] || 0) * 10 + ((b.promo ? 800 : 0) - (a.promo ? 800 : 0)));
+  function quiesce(s, a, b, depth) { // keep resolving captures so the AI doesn't stop mid-exchange
+    const stand = (s.turn === 'w' ? 1 : -1) * evaluate(s);
+    if (depth === 0) return stand;
+    if (stand >= b) return stand;
+    if (stand > a) a = stand;
+    const caps = order(pseudo(s).filter((m) => m.cap || m.promo));
+    for (const m of caps) {
+      const n = apply(s, m);
+      if (attacked(n.b, findKing(n.b, s.turn), n.turn)) continue;
+      const v = -quiesce(n, -b, -a, depth - 1);
+      if (v >= b) return v;
+      if (v > a) a = v;
+    }
+    return a;
+  }
   function negamax(s, d, a, b) {
     const ms = legal(s);
     if (!ms.length) return inCheck(s) ? -100000 - d : 0;
-    if (d === 0) return (s.turn === 'w' ? 1 : -1) * evaluate(s);
+    if (d === 0) return quiesce(s, a, b, 4);
     let best = -Infinity;
     for (const m of order(ms)) {
       const v = -negamax(apply(s, m), d - 1, -b, -a);
@@ -163,7 +178,8 @@
   const NAMES = { K: 'king', Q: 'queen', R: 'rook', B: 'bishop', N: 'knight', P: 'pawn' };
 
   function mount(el, cfg, ctx) {
-    let s = initial(), hist = [], sel = -1, targets = [], over = false, busy = false, dead = false, hint = null;
+    let s = initial(), hist = [], sel = -1, targets = [], over = false, busy = false, dead = false, hint = null, anim = null, lastText = '';
+    let showDanger = localStorage.getItem('tg.chess.danger') !== '0';
     const seen = {}; seen[key(s)] = 1;
     const msg = h('div', { class: 'msg' }), dot = h('div', { class: 'dot' });
     const cap = h('div', { class: 'small' });
@@ -172,8 +188,11 @@
     const banner = h('div');
     const undoBtn = h('button', { class: 'btn sm', onclick: undo }, '↶ Take back');
     const hintBtn = h('button', { class: 'btn sm', onclick: showHint }, '💡 Hint');
-    el.append(h('div', { class: 'status' }, dot, msg), h('div', { class: 'boardwrap' }, board), cap,
-      h('div', { class: 'toolbar' }, undoBtn, hintBtn), coach, banner);
+    const dangerBox = h('input', { type: 'checkbox', onchange: () => { showDanger = dangerBox.checked; localStorage.setItem('tg.chess.danger', showDanger ? '1' : '0'); draw(); } });
+    dangerBox.checked = showDanger;
+    const lastEl = h('div', { class: 'small', 'aria-live': 'polite' });
+    el.append(h('div', { class: 'status' }, dot, msg), h('div', { class: 'boardwrap' }, board), lastEl, cap,
+      h('div', { class: 'toolbar' }, undoBtn, hintBtn, h('label', { class: 'toggle', title: 'Red ring: your piece can be captured for free. Orange ring: attacked but protected.' }, dangerBox, 'Show danger')), coach, banner);
     const humanTurn = () => Games.isAI(cfg, s.turn === 'w' ? 0 : 1) === false;
 
     function draw() {
@@ -190,15 +209,34 @@
         if (c === 0) board.append(svg('text', { x: 2, y: r * 45 + 10, 'font-size': 9, fill: light ? '#b58863' : '#f0d9b5', 'pointer-events': 'none' }, 8 - r));
         if (r === 7) board.append(svg('text', { x: c * 45 + 36, y: 355, 'font-size': 9, fill: light ? '#b58863' : '#f0d9b5', 'pointer-events': 'none' }, FILES[c]));
       }
+      const me = s.turn, opp = me === 'w' ? 'b' : 'w', dangerOn = showDanger && humanTurn() && !over;
+      if (dangerOn) for (let i = 0; i < 64; i++) {
+        const p = s.b[i]; if (!p || p[0] !== me || p[1] === 'K' || !attacked(s.b, i, opp)) continue;
+        const hanging = !attacked(s.b, i, me);
+        board.append(svg('circle', { cx: (i & 7) * 45 + 22.5, cy: (i >> 3) * 45 + 22.5, r: 19, fill: hanging ? 'rgba(209,73,63,.28)' : 'none', stroke: hanging ? '#d1493f' : '#e8a03b', 'stroke-width': 3, 'stroke-dasharray': hanging ? '' : '5 4', 'pointer-events': 'none' }));
+      }
       for (let i = 0; i < 64; i++) {
         const p = s.b[i]; if (!p) continue;
         const w = p[0] === 'w';
-        board.append(svg('text', { x: (i & 7) * 45 + 22.5, y: (i >> 3) * 45 + 36, 'text-anchor': 'middle', 'font-size': 36, fill: w ? '#fff' : '#1b1b1b', stroke: w ? '#222' : '#000', 'stroke-width': w ? 1.2 : 0.4, 'pointer-events': 'none', style: 'font-family:"Segoe UI Symbol","DejaVu Sans","Noto Sans Symbols 2",sans-serif' }, GLYPH[p[1]] + '︎'));
+        board.append(svg('text', { x: (i & 7) * 45 + 22.5, y: (i >> 3) * 45 + 36, 'text-anchor': 'middle', 'font-size': 36, fill: w ? '#fff' : '#1b1b1b', stroke: w ? '#222' : '#000', 'stroke-width': w ? 1.2 : 0.4, 'pointer-events': 'none', 'data-sq': i, style: 'font-family:"Segoe UI Symbol","DejaVu Sans","Noto Sans Symbols 2",sans-serif' }, GLYPH[p[1]] + '︎'));
       }
       for (const m of targets) {
         const x = (m.to & 7) * 45 + 22.5, y = (m.to >> 3) * 45 + 22.5;
-        board.append(svg('circle', { cx: x, cy: y, r: s.b[m.to] || m.ep ? 20 : 7, fill: s.b[m.to] || m.ep ? 'none' : 'rgba(30,120,70,.55)', stroke: 'rgba(30,120,70,.65)', 'stroke-width': 4, 'pointer-events': 'none' }));
+        let unsafe = false;
+        if (dangerOn) { const n = apply(s, m); unsafe = attacked(n.b, m.to, opp) && !attacked(n.b, m.to, me); }
+        const col = unsafe ? 'rgba(209,73,63,.8)' : 'rgba(30,120,70,.65)';
+        board.append(svg('circle', { cx: x, cy: y, r: s.b[m.to] || m.ep ? 20 : 7, fill: s.b[m.to] || m.ep ? 'none' : col, stroke: col, 'stroke-width': 4, 'pointer-events': 'none' }));
       }
+      if (anim) {
+        const el2 = board.querySelector(`text[data-sq="${anim.to}"]`);
+        if (el2 && el2.animate) el2.animate([{ transform: `translate(${((anim.from & 7) - (anim.to & 7)) * 45}px,${((anim.from >> 3) - (anim.to >> 3)) * 45}px)` }, { transform: 'none' }], { duration: 220, easing: 'ease-out' });
+        anim = null;
+      }
+    }
+    function describe(prev, m) {
+      const p = prev.b[m.from], who = p[0] === 'w' ? 'White' : 'Black';
+      if (m.castle) return `${who} castled ${m.castle === 'K' ? 'kingside' : 'queenside'}.`;
+      return `${who} moved ${NAMES[p[1]]} ${sqName(m.from)} → ${sqName(m.to)}` + (m.cap ? ` and captured a ${NAMES[m.cap[1]]}` : '') + (m.promo ? ', promoting to a queen' : '') + '.';
     }
     function lost(col) {
       const start = { P: 8, N: 2, B: 2, R: 2, Q: 1 }, have = {};
@@ -214,6 +252,7 @@
         msg.textContent = text; banner.replaceChildren(h('div', { class: 'banner' }, text, h('br'), h('button', { class: 'btn', onclick: ctx.restart }, 'Play again')));
         const humans = cfg.humans; ctx.finish(st.mate ? (humans === 2 || st.winner === 'w') : false);
       } else msg.textContent = (st.check ? `${who} is in check! ` : '') + `${who} to move` + (humanTurn() ? '' : ' — thinking…');
+      lastEl.textContent = lastText ? 'Last move: ' + lastText : '';
       cap.textContent = `Captured — by White: ${lost('b') || '–'}   by Black: ${lost('w') || '–'}`;
       coach.innerHTML = humanTurn() && !over ? '<b>Think first:</b> what might your opponent do after your next move?' : '&nbsp;';
       undoBtn.disabled = !hist.length || busy;
@@ -221,7 +260,9 @@
       draw();
     }
     function play(m) {
+      lastText = describe(s, m); anim = m;
       hist.push(s); s = apply(s, m); sel = -1; targets = []; hint = null;
+      Games.sound(m.cap ? 'capture' : 'move'); if (inCheck(s)) setTimeout(() => Games.sound('error'), 120);
       const k = key(s); seen[k] = (seen[k] || 0) + 1;
       refresh(); maybeAI();
     }
@@ -230,7 +271,7 @@
       const m = targets.find((t) => t.to === i);
       if (m) return play(m);
       const p = s.b[i];
-      if (p && p[0] === s.turn) { sel = i; targets = legal(s).filter((x) => x.from === i); } else { sel = -1; targets = []; }
+      if (p && p[0] === s.turn) { sel = i; targets = legal(s).filter((x) => x.from === i); Games.sound('select'); } else { sel = -1; targets = []; }
       draw();
     }
     function maybeAI() {
@@ -245,7 +286,7 @@
     function undo() {
       if (!hist.length || busy) return;
       do { const k = key(s); seen[k]--; s = hist.pop(); } while (hist.length && !humanTurn() && cfg.humans < 2);
-      sel = -1; targets = []; hint = null; banner.replaceChildren(); refresh();
+      sel = -1; targets = []; hint = null; lastText = ''; banner.replaceChildren(); refresh();
     }
     function showHint() {
       if (over || !humanTurn()) return;
@@ -262,7 +303,7 @@
     about: 'Chess teaches children to think ahead, anticipate consequences and consider several possible outcomes before making a move. Every move creates new possibilities and challenges.',
     tags: ['Strategy', 'Planning'], develops: ['Strategic thinking', 'Concentration', 'Planning', 'Patience', 'Decision-making'],
     ask: 'What do you think your opponent might do after your next move?',
-    rules: ['Tap a piece to see where it can go, then tap a square to move. You play White.', 'Capture by moving onto an opponent’s piece. Protect your king — if it can’t escape attack, you lose (checkmate).', 'Special moves (castling, en passant, promotion to queen) are built in.', 'Use “Take back” to learn from a mistake, and “Hint” when you are stuck.'],
+    rules: ['Tap a piece to see where it can go, then tap a square to move. You play White.', 'Capture by moving onto an opponent’s piece. Protect your king — if it can’t escape attack, you lose (checkmate).', 'Special moves (castling, en passant, promotion to queen) are built in.', '“Show danger” rings pieces that can be captured (red = unprotected) and turns unsafe destination dots red. Use “Take back” to learn from a mistake, and “Hint” when stuck.'],
     engine: { initial, legal, apply, status, bestMove, key },
     mount,
   });

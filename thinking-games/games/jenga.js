@@ -129,6 +129,7 @@
       draw();
     }
     async function collapse(loserTurn) {
+      Games.sound('crash');
       busy = true; over = true; sel = null; draw();
       board.querySelectorAll('g[data-layer]').forEach((g) => {
         const dx = (Math.random() - 0.5) * 260, dy = 60 + Math.random() * 120 + Number(g.dataset.layer) * 0, rot = (Math.random() - 0.5) * 220;
@@ -145,7 +146,7 @@
       const risk = riskOf(st.layers, L, slot);
       busy = true; sel = { L, slot }; refresh(); msg.textContent = 'Easing the block out…'; await Games.sleep(900); if (dead) return;
       if (Math.random() < risk) return collapse(st.turn);
-      st = { ...st, layers: pull(st.layers, L, slot), turn: 1 - st.turn }; sel = null; busy = false; note = humanTurn() && cfg.humans < 2 ? 'The tower held — your turn!' : ''; refresh();
+      Games.sound('move'); st = { ...st, layers: pull(st.layers, L, slot), turn: 1 - st.turn }; sel = null; busy = false; note = humanTurn() && cfg.humans < 2 ? 'The tower held — your turn!' : ''; refresh();
       if (margin(st.layers) <= 0) return collapse(1 - st.turn); // safety net: top block placement made it unstable
       if (!humanTurn()) aiTurn(); else if (cfg.humans === 2) note = '';
     }

@@ -43,6 +43,38 @@
       }
       return a;
     },
+    // ---------- sound (synthesised with Web Audio; no files) ----------
+    muted: (() => { try { return localStorage.getItem('thinkahead.muted') === '1'; } catch { return false; } })(),
+    setMuted(m) { Games.muted = m; try { localStorage.setItem('thinkahead.muted', m ? '1' : '0'); } catch {} },
+    sound(name) {
+      if (Games.muted || typeof window === 'undefined' || !window.AudioContext && !window.webkitAudioContext) return;
+      try {
+        const ac = Games._ac || (Games._ac = new (window.AudioContext || window.webkitAudioContext)());
+        if (ac.state === 'suspended') ac.resume();
+        const SEQ = { move: [[520, .05, 'triangle']], tick: [[880, .03, 'sine', .08]], capture: [[330, .07, 'square', .08], [220, .09, 'square', .08]],
+          select: [[700, .03, 'sine', .1]], error: [[180, .14, 'sawtooth', .07]], dice: [[300, .02, 'square', .05], [420, .02, 'square', .05], [360, .02, 'square', .05]],
+          win: [[523, .12, 'triangle'], [659, .12, 'triangle'], [784, .12, 'triangle'], [1047, .3, 'triangle']], lose: [[392, .18, 'sine'], [330, .18, 'sine'], [262, .35, 'sine']],
+          crash: [[120, .25, 'sawtooth', .12], [80, .35, 'sawtooth', .12]], good: [[660, .08, 'triangle'], [880, .14, 'triangle']] }[name] || [[440, .05, 'sine']];
+        let t = ac.currentTime;
+        for (const [f, d, type, vol = .15] of SEQ) {
+          const o = ac.createOscillator(), g = ac.createGain(); o.type = type; o.frequency.value = f;
+          g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + d);
+          o.connect(g).connect(ac.destination); o.start(t); o.stop(t + d + .02); t += d * 0.9;
+        }
+      } catch {}
+    },
+    /** Celebration burst (skipped for people who prefer reduced motion). */
+    confetti() {
+      if (typeof document === 'undefined' || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+      const box = document.createElement('div'); box.className = 'confetti'; document.body.append(box);
+      const cols = ['#e8743b', '#2f6fd6', '#2e9e6a', '#f2c200', '#d1493f', '#8e24aa'];
+      for (let i = 0; i < 90; i++) {
+        const p = document.createElement('i'); p.style.left = Math.random() * 100 + 'vw'; p.style.background = cols[i % cols.length];
+        p.style.animationDelay = Math.random() * .5 + 's'; p.style.animationDuration = 1.6 + Math.random() * 1.4 + 's';
+        p.style.setProperty('--x', (Math.random() - .5) * 200 + 'px'); p.style.setProperty('--r', Math.random() * 720 + 'deg'); box.append(p);
+      }
+      setTimeout(() => box.remove(), 3600);
+    },
     /** Which seats are computer-controlled given a setup config. Human seats come first. */
     isAI: (cfg, seat) => seat >= cfg.humans,
   };

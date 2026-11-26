@@ -142,9 +142,10 @@
     }
     function drawTray() {
       tray.replaceChildren();
+      const fits = humanTurn() && !over ? new Set(legalMoves(s, s.turn).map((m) => m.pi)) : new Set();
       if (!humanTurn() || over) { tray.append(h('span', { class: 'hint' }, over ? 'Game over.' : 'Waiting for the computer…')); return; }
       s.left[s.turn].forEach((pi) => {
-        const b = h('button', { class: 'piece', style: { border: pi === selPi ? '3px solid #111' : '2px solid transparent', background: pi === selPi ? '#fff6d6' : '#f4f1e8', borderRadius: '10px', padding: '6px', cursor: 'pointer' }, 'aria-label': `Piece ${PIECES[pi].id}, ${PIECES[pi].size} squares`, onclick: () => { selPi = pi; oi = 0; note = ''; refresh(); } }, pieceSvg(PIECES[pi].orients[pi === selPi ? oi : 0], 8, COLORS[s.corner[s.turn]]));
+        const b = h('button', { class: 'piece', style: { border: pi === selPi ? '3px solid #111' : '2px solid transparent', background: pi === selPi ? '#fff6d6' : '#f4f1e8', borderRadius: '10px', padding: '6px', cursor: 'pointer', opacity: fits.has(pi) ? 1 : 0.35 }, title: fits.has(pi) ? '' : 'This piece doesn’t fit anywhere right now', 'aria-label': `Piece ${PIECES[pi].id}, ${PIECES[pi].size} squares${fits.has(pi) ? '' : ', no room for it now'}`, onclick: () => { selPi = pi; oi = 0; note = ''; Games.sound('select'); refresh(); } }, pieceSvg(PIECES[pi].orients[pi === selPi ? oi : 0], 8, COLORS[s.corner[s.turn]]));
         tray.append(b);
       });
     }
@@ -166,10 +167,10 @@
       if (!humanTurn() || over || busy || selPi < 0) return;
       if (!ghost || ghost[0] !== r || ghost[1] !== c) { ghost = [r, c]; drawBoard(); return; } // touch: first tap previews
       const gc = ghostCells();
-      if (!legalAt(s, s.turn, gc)) { note = '⚠ That doesn’t fit: it must touch your own piece at a corner only, and stay on empty squares.'; refresh(); return; }
+      if (!legalAt(s, s.turn, gc)) { note = '⚠ That doesn’t fit: it must touch your own piece at a corner only, and stay on empty squares.'; Games.sound('error'); refresh(); return; }
       apply(place(s, s.turn, { pi: selPi, oi, cells: gc }));
     }
-    function apply(ns) { s = ns; selPi = -1; ghost = null; hintMv = null; note = ''; refresh(); aiTurn(); }
+    function apply(ns) { Games.sound('move'); s = ns; selPi = -1; ghost = null; hintMv = null; note = ''; refresh(); aiTurn(); }
     function doPass() { if (!legalMoves(s, s.turn).length || confirm('You still have moves. Pass anyway? (You will be out for the rest of the game.)')) { s.passed = s.passed.slice(); s.passed[s.turn] = true; s = { ...s, turn: nextTurn(s, s.turn) }; selPi = -1; ghost = null; refresh(); aiTurn(); } }
     function hint() { const m = aiMove({ ...s }, 'normal'); if (!m) { note = 'You have no legal moves — press Pass.'; } else { hintMv = m; selPi = m.pi; oi = m.oi; ghost = null; note = 'The white squares show one good spot.'; } refresh(); }
     function aiTurn() {
@@ -184,7 +185,14 @@
       }, 500);
     }
     refresh(); aiTurn();
-    return () => { dead = true; };
+    const onKey = (e) => {
+      if (selPi < 0 || !humanTurn() || busy || over || /input|textarea/i.test(e.target.tagName)) return;
+      if (e.key === 'r' || e.key === 'R') { oi = (oi + 1) % PIECES[selPi].orients.length; refresh(); }
+      else if (e.key === 'f' || e.key === 'F') flip2();
+      else if (e.key === 'Escape') { selPi = -1; ghost = null; refresh(); }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => { dead = true; document.removeEventListener('keydown', onKey); };
   }
 
   Games.register({
@@ -193,7 +201,7 @@
     about: 'Blokus challenges children to fit differently shaped pieces onto a shared board while competing for space. They must think spatially, plan their placements and anticipate how other players may block their options.',
     tags: ['Spatial', 'Strategy', 'Planning'], develops: ['Spatial reasoning', 'Planning', 'Adaptability', 'Strategic thinking'],
     ask: 'If you place that piece there, what options will remain for you later?',
-    rules: ['Your first piece must cover your ★ corner.', 'Every new piece must touch one of your own pieces at a corner only — never along an edge. (White dots show where you can attach.)', 'You may touch other colours any way you like. Tap a piece, rotate or flip it, then tap the board (tap twice on a touch screen).', 'When nobody can move, the player with the fewest squares left wins. Using all 21 pieces earns bonus points.'],
+    rules: ['Your first piece must cover your ★ corner.', 'Every new piece must touch one of your own pieces at a corner only — never along an edge. (White dots show where you can attach.)', 'You may touch other colours any way you like. Tap a piece, rotate (R) or flip (F) it, then tap the board (tap twice on a touch screen). Faded pieces have no room left.', 'When nobody can move, the player with the fewest squares left wins. Using all 21 pieces earns bonus points.'],
     engine: { initial, legalMoves, legalAt, place, aiMove, scoreOf, gameOver, PIECES },
     mount,
   });

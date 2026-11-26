@@ -99,17 +99,24 @@
 
   function mount(el, cfg, ctx) {
     let s = initial(), hist = [], cur = [], over = false, busy = false, dead = false;
+    let showDanger = localStorage.getItem('tg.draughts.danger') !== '0';
     const msg = h('div', { class: 'msg' }), dot = h('div', { class: 'dot' }), banner = h('div');
     const coach = h('div', { class: 'coach' });
     const board = svg('svg', { viewBox: '0 0 360 360', class: 'noselect', style: 'width:min(100%,560px);height:auto;touch-action:manipulation', role: 'grid', 'aria-label': 'Draughts board' });
     const undoBtn = h('button', { class: 'btn sm', onclick: undo }, '↶ Take back');
-    el.append(h('div', { class: 'status' }, dot, msg), h('div', { class: 'boardwrap' }, board), h('div', { class: 'toolbar' }, undoBtn), coach, banner);
+    const dangerBox = h('input', { type: 'checkbox', onchange: () => { showDanger = dangerBox.checked; localStorage.setItem('tg.draughts.danger', showDanger ? '1' : '0'); draw(); } }); dangerBox.checked = showDanger;
+    el.append(h('div', { class: 'status' }, dot, msg), h('div', { class: 'boardwrap' }, board), h('div', { class: 'toolbar' }, undoBtn, h('label', { class: 'toggle', title: 'Red rings mark pieces your opponent could jump next turn.' }, dangerBox, 'Show danger')), coach, banner);
+    const threatened = (state) => { const flip = { ...state, turn: state.turn === 'w' ? 'b' : 'w' }; const ms = movesFor(flip); return new Set(ms.length && ms[0].caps.length ? ms.flatMap((m) => m.caps) : []); };
     const humanTurn = () => !Games.isAI(cfg, s.turn === 'w' ? 0 : 1);
     let legalNow = movesFor(s);
     const candidates = () => legalNow.filter((m) => cur.every((sq, k) => m.path[k] === sq));
     const nextSquares = () => cur.length ? [...new Set(candidates().filter((m) => m.path.length > cur.length).map((m) => m.path[cur.length]))] : [];
     const startSquares = () => new Set(legalNow.map((m) => m.path[0]));
 
+    function unsafeAt(n) { // would the piece be jumpable after a move ending on n?
+      const done = candidates().filter((m) => m.path[m.path.length - 1] === n && m.path.length === cur.length + 1);
+      return done.length > 0 && done.every((m) => threatened({ ...apply(s, m), turn: s.turn }).has(n)); // threatened() looks at the opponent's replies
+    }
     function draw() {
       board.replaceChildren();
       const nexts = nextSquares(), starts = startSquares();
@@ -128,7 +135,8 @@
         board.append(svg('circle', { cx: x, cy: y, r: 11, fill: 'none', stroke: w ? '#ccc' : '#e0605f', 'stroke-width': 1.5, 'pointer-events': 'none' }));
         if (isKing(p)) board.append(svg('text', { x, y: y + 6, 'text-anchor': 'middle', 'font-size': 17, fill: w ? '#c8861a' : '#ffd23f', 'pointer-events': 'none' }, '♛︎'));
       }
-      for (const n of nexts) board.append(svg('circle', { cx: (n & 7) * 45 + 22.5, cy: (n >> 3) * 45 + 22.5, r: 9, fill: 'rgba(255,210,63,.9)', stroke: '#6b4b00', 'stroke-width': 2, 'pointer-events': 'none' }));
+      if (showDanger && humanTurn() && !over) threatened(s).forEach((i) => board.append(svg('circle', { cx: (i & 7) * 45 + 22.5, cy: (i >> 3) * 45 + 22.5, r: 21, fill: 'none', stroke: '#d1493f', 'stroke-width': 3.5, 'pointer-events': 'none' })));
+      for (const n of nexts) board.append(svg('circle', { cx: (n & 7) * 45 + 22.5, cy: (n >> 3) * 45 + 22.5, r: 9, fill: showDanger && unsafeAt(n) ? 'rgba(209,73,63,.95)' : 'rgba(255,210,63,.9)', stroke: '#6b4b00', 'stroke-width': 2, 'pointer-events': 'none' }));
     }
     function refresh() {
       legalNow = movesFor(s);
@@ -146,10 +154,10 @@
       coach.innerHTML = humanTurn() && !over ? '<b>Think first:</b> what might happen if your opponent moves that piece?' : '&nbsp;';
       undoBtn.disabled = !hist.length || busy; draw();
     }
-    function play(m) { hist.push(s); s = apply(s, m); cur = []; refresh(); maybeAI(); }
+    function play(m) { Games.sound(m.caps.length ? 'capture' : 'move'); const crowned = !/[WB]/.test(s.b[m.path[0]]) && /[WB]/.test(apply(s, m).b[m.path[m.path.length - 1]]); hist.push(s); s = apply(s, m); cur = []; if (crowned) setTimeout(() => Games.sound('good'), 150); refresh(); maybeAI(); }
     function click(i) {
       if (over || busy || !humanTurn()) return;
-      if (!cur.length) { if (startSquares().has(i)) { cur = [i]; draw(); } return; }
+      if (!cur.length) { if (startSquares().has(i)) { cur = [i]; Games.sound('select'); draw(); } return; }
       if (nextSquares().includes(i)) {
         cur.push(i);
         const done = candidates().find((m) => m.path.length === cur.length);
@@ -178,7 +186,7 @@
     about: 'Draughts teaches children to anticipate their opponent’s movements, recognise opportunities and plan their next steps. It is an accessible introduction to strategy.',
     tags: ['Strategy', 'Logic'], develops: ['Logical reasoning', 'Planning', 'Patience', 'Anticipation'],
     ask: 'What might happen if your opponent moves that piece?',
-    rules: ['Pieces move one step diagonally forward onto empty dark squares. You play White (bottom).', 'Jump over an opponent’s piece to capture it. If a capture is possible, you must take it — keep tapping the yellow dots to chain jumps.', 'Reach the far row to be crowned a king: kings move and capture backwards too.', 'Win by capturing every opposing piece or leaving them with no legal move.'],
+    rules: ['Pieces move one step diagonally forward onto empty dark squares. You play White (bottom).', 'Jump over an opponent’s piece to capture it. If a capture is possible, you must take it — keep tapping the yellow dots to chain jumps.', 'Reach the far row to be crowned a king: kings move and capture backwards too. “Show danger” rings pieces that can be jumped and turns risky landing dots red.', 'Win by capturing every opposing piece or leaving them with no legal move.'],
     engine: { initial, movesFor, apply, status, bestMove },
     mount,
   });

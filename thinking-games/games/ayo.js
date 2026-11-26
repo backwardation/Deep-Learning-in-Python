@@ -73,7 +73,7 @@
   }
 
   function mount(el, cfg, ctx) {
-    let s = initial(), over = false, busy = false, dead = false, shown = s.pits.slice(), hand = 0, hl = new Set(), hist = [];
+    let preview = -1; let s = initial(), over = false, busy = false, dead = false, shown = s.pits.slice(), hand = 0, hl = new Set(), hist = [];
     const msg = h('div', { class: 'msg' }), dot = h('div', { class: 'dot' }), banner = h('div'), coach = h('div', { class: 'coach' });
     const scoreEls = [h('span', {}, '0'), h('span', {}, '0')];
     const scores = h('div', { class: 'scores' },
@@ -97,10 +97,18 @@
     function draw() {
       board.replaceChildren(svg('rect', { x: 2, y: 8, width: 396, height: 174, rx: 26, fill: '#8b5a2b' }), svg('rect', { x: 8, y: 14, width: 384, height: 162, rx: 22, fill: '#a9743c' }));
       const canMove = humanTurn() && !over && !busy ? new Set(legalMoves(s)) : new Set();
+      const pv = preview >= 0 && !busy ? sow(s, preview) : null;
       for (let i = 0; i < 12; i++) {
         const { x, y } = pos(i), top = i >= 6;
         board.append(svg('ellipse', { cx: x, cy: y, rx: 28, ry: 30, fill: hl.has(i) ? '#ffe08a' : canMove.has(i) ? '#6b4423' : '#4f3118', stroke: canMove.has(i) ? '#ffd23f' : '#2b1708', 'stroke-width': canMove.has(i) ? 3 : 2, style: canMove.has(i) ? 'cursor:pointer' : '', onclick: () => click(i), role: 'button', 'aria-label': `Pit ${i + 1}, ${shown[i]} seeds` }));
         board.append(...seedsAt(i, shown[i]));
+        if (pv) {
+          if (i === preview) board.append(svg('ellipse', { cx: x, cy: y, rx: 31, ry: 33, fill: 'none', stroke: '#2e9e6a', 'stroke-width': 4, 'pointer-events': 'none' }));
+          if (pv.captured.includes(i)) board.append(svg('ellipse', { cx: x, cy: y, rx: 31, ry: 33, fill: 'rgba(209,73,63,.25)', stroke: '#d1493f', 'stroke-width': 4, 'pointer-events': 'none' }));
+          else if (i === pv.path[pv.path.length - 1]) board.append(svg('ellipse', { cx: x, cy: y, rx: 31, ry: 33, fill: 'none', stroke: '#fff', 'stroke-width': 3, 'stroke-dasharray': '6 4', 'pointer-events': 'none' }));
+          const adds = pv.path.filter((q) => q === i).length;
+          if (adds) board.append(svg('text', { x: x + 20, y: top ? y + 26 : y - 18, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 800, fill: '#ffe08a', 'pointer-events': 'none' }, '+' + adds));
+        }
         board.append(svg('text', { x, y: top ? y - 34 : y + 46, 'text-anchor': 'middle', 'font-size': 15, 'font-weight': 800, fill: '#fff', 'pointer-events': 'none' }, shown[i]));
       }
       if (hand > 0) board.append(svg('text', { x: 200, y: 98, 'text-anchor': 'middle', 'font-size': 16, 'font-weight': 800, fill: '#fff' }, `In hand: ${hand}`));
@@ -114,19 +122,29 @@
         msg.textContent = t; banner.replaceChildren(h('div', { class: 'banner' }, t, h('br'), h('button', { class: 'btn', onclick: ctx.restart }, 'Play again')));
         ctx.finish(st.winner === 0 || (cfg.humans === 2 && st.winner >= 0));
       } else msg.textContent = `${s.turn === 0 ? 'Bottom' : 'Top'} player: choose a pit` + (humanTurn() ? '' : ' — thinking…') + (opponentEmpty(s) && humanTurn() ? ' (you must give them seeds!)' : '');
-      coach.innerHTML = humanTurn() && !over ? '<b>Think first:</b> what happens if you make this move? What opportunities will it create for your opponent?' : '&nbsp;';
+      if (preview >= 0 && humanTurn() && !over) {
+        const r = sow(s, preview), last = r.path[r.path.length - 1], got = r.state.store[s.turn] - s.store[s.turn];
+        let worst = 0; if (!status(r.state).over) for (const m of legalMoves(r.state)) { const rr = sow(r.state, m); worst = Math.max(worst, rr.state.store[r.state.turn] - r.state.store[r.state.turn]); }
+        coach.innerHTML = `<b>Preview:</b> ${s.pits[preview]} seeds → your last seed lands in ${last < 6 ? 'your' : 'their'} pit (dashed). ` +
+          (got ? `<span class="preview">You capture ${got} seeds!</span> ` : 'No capture. ') + (worst ? `<span class="preview bad">Then they could capture up to ${worst}.</span>` : 'They can’t capture anything straight after.') +
+          ' <b>Tap the pit again to sow</b>, or pick another.';
+      } else coach.innerHTML = humanTurn() && !over ? '<b>Think first:</b> what happens if you make this move? What opportunities will it create for your opponent? <i>(Tap a pit once to preview it.)</i>' : '&nbsp;';
       undoBtn.disabled = !hist.length || busy; draw();
     }
     async function animate(i) {
       busy = true; undoBtn.disabled = true;
       const r = sow(s, i); hist.push(s);
       shown = s.pits.slice(); hand = shown[i]; shown[i] = 0; hl = new Set([i]); draw();
-      for (const p of r.path) { await Games.sleep(230); if (dead) return; shown[p]++; hand--; hl = new Set([p]); draw(); }
-      if (r.captured.length) { hl = new Set(r.captured); draw(); await Games.sleep(600); if (dead) return; }
+      for (const p of r.path) { await Games.sleep(230); if (dead) return; shown[p]++; hand--; hl = new Set([p]); Games.sound('tick'); draw(); }
+      if (r.captured.length) { hl = new Set(r.captured); Games.sound('capture'); draw(); await Games.sleep(600); if (dead) return; }
       hl = new Set(); hand = 0; s = r.state; shown = s.pits.slice(); busy = false;
       refresh(); maybeAI();
     }
-    function click(i) { if (over || busy || !humanTurn() || !legalMoves(s).includes(i)) return; animate(i); }
+    function click(i) {
+      if (over || busy || !humanTurn() || !legalMoves(s).includes(i)) return;
+      if (preview === i) { preview = -1; return animate(i); }
+      preview = i; Games.sound('select'); refresh();
+    }
     function maybeAI() {
       if (over || humanTurn() || dead) return;
       busy = true; refresh();
@@ -134,7 +152,7 @@
     }
     function undo() {
       if (!hist.length || busy) return;
-      do { s = hist.pop(); } while (hist.length && !humanTurn() && cfg.humans < 2);
+      preview = -1; do { s = hist.pop(); } while (hist.length && !humanTurn() && cfg.humans < 2);
       shown = s.pits.slice(); banner.replaceChildren(); refresh();
     }
     refresh(); maybeAI();
@@ -147,7 +165,7 @@
     about: 'Ayo, also known as Oware, is a traditional West African seed-sowing strategy game. Children must count carefully, anticipate moves, plan their strategy and consider the consequences of each decision.',
     tags: ['Strategy', 'Numbers', 'Traditional'], develops: ['Strategic thinking', 'Numerical reasoning', 'Planning', 'Concentration'],
     ask: 'What happens if you make this move? What opportunities will it create for your opponent?',
-    rules: ['Each side has six pits with four seeds. You own the bottom row; seeds travel anticlockwise (right along your row, then left along theirs).', 'Tap a pit: its seeds are sown one-by-one into the next pits (the starting pit is skipped on a long lap).', 'If your last seed makes an opponent pit hold exactly 2 or 3, capture it — and keep capturing backwards while pits hold 2 or 3.', 'If your opponent has no seeds, you must play a move that gives them some. Capture 25 seeds to win. (A capture that would take all their seeds is not allowed.)'],
+    rules: ['Each side has six pits with four seeds. You own the bottom row; seeds travel anticlockwise (right along your row, then left along theirs).', 'Tap a pit once to preview the move (where the last seed lands, what you capture, what they could capture back), then tap it again to sow.', 'If your last seed makes an opponent pit hold exactly 2 or 3, capture it — and keep capturing backwards while pits hold 2 or 3.', 'If your opponent has no seeds, you must play a move that gives them some. Capture 25 seeds to win. (A capture that would take all their seeds is not allowed.)'],
     engine: { initial, legalMoves, sow, status, bestMove },
     mount,
   });

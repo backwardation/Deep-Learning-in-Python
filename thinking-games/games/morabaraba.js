@@ -91,6 +91,7 @@
   }
 
   function mount(el, cfg, ctx) {
+    let showThreats = localStorage.getItem('tg.mora.threats') !== '0';
     let s = initial(), sel = -1, pendingMove = null, preview = null, takeOpts = [], over = false, busy = false, dead = false, hist = [];
     const msg = h('div', { class: 'msg' }), dot = h('div', { class: 'dot' }), banner = h('div'), coach = h('div', { class: 'coach' });
     const cnt = [h('span'), h('span')];
@@ -99,7 +100,9 @@
       h('div', { class: 'score' }, h('span', { class: 'dot', style: { background: '#2b2f3a' } }), 'Dark: ', cnt[1]));
     const board = svg('svg', { viewBox: '0 0 400 400', class: 'noselect', style: 'width:min(100%,520px);height:auto;touch-action:manipulation', role: 'group', 'aria-label': 'Morabaraba board' });
     const undoBtn = h('button', { class: 'btn sm', onclick: undo }, '↶ Take back');
-    el.append(h('div', { class: 'status' }, dot, msg), scores, h('div', { class: 'boardwrap' }, board), h('div', { class: 'toolbar' }, undoBtn), coach, banner);
+    const thrBox = h('input', { type: 'checkbox', onchange: () => { showThreats = thrBox.checked; localStorage.setItem('tg.mora.threats', showThreats ? '1' : '0'); draw(); } }); thrBox.checked = showThreats;
+    el.append(h('div', { class: 'status' }, dot, msg), scores, h('div', { class: 'boardwrap' }, board), h('div', { class: 'toolbar' }, undoBtn, h('label', { class: 'toggle', title: 'Green ring: you can finish a mill here now. Red “!”: your opponent could finish a mill here next turn.' }, thrBox, 'Show mill chances')), coach, banner);
+    const millPoints = (state) => new Set(baseMoves(state).filter((m) => formsMill(state, m)).map((m) => m.to));
     const humanTurn = () => !Games.isAI(cfg, s.turn);
     const col = ['#e8743b', '#2b2f3a'];
 
@@ -120,6 +123,11 @@
         if (!v && canPick) board.append(svg('circle', { cx: x, cy: y, r: 14, fill: 'rgba(255,210,63,.35)', 'pointer-events': 'none' }));
         if (v && inMill(V.b, i)) board.append(svg('circle', { cx: x, cy: y, r: 5, fill: '#ffd23f', 'pointer-events': 'none' }));
       }
+      if (showThreats && humanTurn() && !over && !pendingMove) {
+        const mine = millPoints(s), theirs = millPoints({ ...s, turn: 1 - s.turn });
+        for (const i of mine) { const { x, y } = XY(i); board.append(svg('circle', { cx: x, cy: y, r: 19, fill: 'none', stroke: '#2e9e6a', 'stroke-width': 4, 'pointer-events': 'none' })); }
+        for (const i of theirs) { if (s.b[i]) continue; const { x, y } = XY(i); board.append(svg('circle', { cx: x + 13, cy: y - 13, r: 8, fill: '#d1493f', 'pointer-events': 'none' }), svg('text', { x: x + 13, y: y - 9, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 900, fill: '#fff', 'pointer-events': 'none' }, '!')); }
+      }
     }
     function refresh() {
       const st = status(s); over = st.over;
@@ -139,7 +147,7 @@
       coach.innerHTML = humanTurn() && !over ? '<b>Think first:</b> which move makes a line of three for you — or stops your opponent from making one?' : '&nbsp;';
       undoBtn.disabled = !hist.length || busy; draw();
     }
-    function finish(m, take) { hist.push(s); s = place(s, m, take); sel = -1; pendingMove = null; preview = null; takeOpts = []; refresh(); maybeAI(); }
+    function finish(m, take) { Games.sound(take >= 0 ? 'capture' : 'move'); hist.push(s); s = place(s, m, take); sel = -1; pendingMove = null; preview = null; takeOpts = []; refresh(); maybeAI(); }
     function click(i) {
       if (over || busy || !humanTurn()) return;
       if (pendingMove) { if (takeOpts.includes(i)) finish(pendingMove, i); return; }
@@ -150,13 +158,13 @@
     }
     function commit(m) {
       const n = place(s, m);
-      if (inMill(n.b, m.to)) { pendingMove = m; preview = n; takeOpts = removable(n.b, 1 - s.turn); sel = -1; refresh(); return; }
+      if (inMill(n.b, m.to)) { Games.sound('good'); pendingMove = m; preview = n; takeOpts = removable(n.b, 1 - s.turn); sel = -1; refresh(); return; }
       finish(m, -1);
     }
     function maybeAI() {
       if (over || humanTurn() || dead) return;
       busy = true; refresh();
-      setTimeout(() => { if (dead) return; busy = false; const a = bestMove(s, cfg.level); if (a) { hist.push(s); s = apply(s, a); refresh(); maybeAI(); } }, 550);
+      setTimeout(() => { if (dead) return; busy = false; const a = bestMove(s, cfg.level); if (a) { Games.sound(a.take >= 0 ? 'capture' : 'move'); hist.push(s); s = apply(s, a); refresh(); maybeAI(); } }, 550);
     }
     function undo() {
       if (!hist.length || busy) return;
@@ -173,7 +181,7 @@
     about: 'Morabaraba is a traditional strategy game popular in parts of Southern Africa. Players position and move pieces (cows) to form lines, while trying to prevent their opponents from doing the same. It asks children to recognise opportunities before they disappear.',
     tags: ['Strategy', 'Spatial', 'Traditional'], develops: ['Strategic reasoning', 'Planning', 'Anticipation', 'Spatial awareness'],
     ask: 'What is your opponent trying to build — and how can you stop it?',
-    rules: ['Each player has 12 cows. Take turns placing them on the points (where lines meet). You are Orange.', 'Make a “mill” — three of your cows in a straight line — and you remove one enemy cow (not one in a mill, if you can avoid it).', 'Once all cows are placed, slide a cow along a line to a neighbouring empty point. Diagonal lines count!', 'With only three cows left you may FLY to any empty point. You lose with two cows left or no legal move.'],
+    rules: ['Each player has 12 cows. Take turns placing them on the points (where lines meet). You are Orange.', 'Make a “mill” — three of your cows in a straight line — and you remove one enemy cow (not one in a mill, if you can avoid it).', 'Once all cows are placed, slide a cow along a line to a neighbouring empty point. Diagonal lines count!', 'With only three cows left you may FLY to any empty point. You lose with two cows left or no legal move.', '“Show mill chances”: green rings = you can finish a mill now; red ! = your opponent could next turn.'],
     engine: { initial, baseMoves, actions, apply, status, bestMove, MILLS, ADJ },
     mount,
   });

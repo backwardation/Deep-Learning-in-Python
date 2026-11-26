@@ -83,8 +83,8 @@
     const humanTurn = () => !Games.isAI(cfg, s.turn);
     const C = 24, cell = ([c, r]) => ({ x: c * C + C / 2, y: r * C + C / 2 });
 
-    function tokenXY(seat, t) {
-      const p = (shown && shown.seat === seat && shown.t === t) ? shown.p : s.pos[seat][t], corner = s.corner[seat];
+    function tokenXY(seat, t, forceP) {
+      const p = forceP != null ? forceP : (shown && shown.seat === seat && shown.t === t) ? shown.p : s.pos[seat][t], corner = s.corner[seat];
       if (p < 0) { const [ox, oy] = BASE_ORIGIN[corner], [sx, sy] = BASE_SLOT[t]; return { x: (ox + sx) * C, y: (oy + sy) * C }; }
       if (p <= 50) return cell(LOOP[(corner * 13 + p) % 52]);
       if (p < FIN) return cell(HOME[corner][p - 51]);
@@ -108,7 +108,24 @@
         const off = arr.length > 1 && o.p >= 0 ? [[-5, -5], [5, -5], [-5, 5], [5, 5]][i % 4] : [0, 0], pickable = canPick.includes(o.t) && o.seat === s.turn;
         board.append(svg('circle', { cx: o.x + off[0], cy: o.y + off[1], r: arr.length > 1 && o.p >= 0 ? 7.5 : 9.5, fill: COLORS[o.seat], stroke: pickable ? '#111' : '#fff', 'stroke-width': pickable ? 3.5 : 2, style: pickable ? 'cursor:pointer' : '', onclick: () => pick(o.t), role: 'button', 'aria-label': `${NAMES[o.seat]} token ${o.t + 1}` }));
         if (pickable) board.append(svg('circle', { cx: o.x + off[0], cy: o.y + off[1], r: 14, fill: 'none', stroke: '#111', 'stroke-width': 2, 'stroke-dasharray': '4 3', 'pointer-events': 'none' }));
+        if (o.seat === s.turn && humanTurn() && canPick.length) board.append(svg('text', { x: o.x + off[0], y: o.y + off[1] + 4, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 900, fill: '#fff', 'pointer-events': 'none' }, o.t + 1));
       }));
+      if (humanTurn() && canPick.length && !busy) for (const t of canPick) {
+        const oc = outcome(t), { x, y } = tokenXY(s.turn, t, oc.r.to), col = { capture: '#2e9e6a', finish: '#2e9e6a', safe: '#2f6fd6', danger: '#d1493f', ok: '#555' }[oc.kind];
+        board.append(svg('circle', { cx: x, cy: y, r: 11, fill: 'rgba(255,255,255,.85)', stroke: col, 'stroke-width': 2.5, 'stroke-dasharray': '3 2', style: 'cursor:pointer', onclick: () => pick(t) }),
+          svg('text', { x, y: y + 4, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 900, fill: col, 'pointer-events': 'none' }, t + 1));
+      }
+    }
+    /** What happens if token t moves with the current roll? */
+    function outcome(t) {
+      const r = move(s, t, rolled), seat = s.turn, a = r.to <= 50 ? absOf(s, seat, r.to) : -1;
+      const from = s.pos[seat][t];
+      if (r.finished) return { r, kind: 'finish', icon: '🏁', text: 'reaches home!' };
+      if (r.captured.length) return { r, kind: 'capture', icon: '💥', text: `captures ${r.captured.map(([o]) => NAMES[s.corner[o]]).join(' & ')}!` };
+      if (r.to > 50) return { r, kind: 'safe', icon: '🏠', text: 'moves into the home path (safe)' };
+      if (isSafe(a)) return { r, kind: 'safe', icon: '★', text: from < 0 ? 'comes out onto your start square (safe)' : 'lands on a safe ★ square' };
+      const d = danger(r.state, seat, a);
+      return d ? { r, kind: 'danger', icon: '⚠', text: `lands where ${d} enemy token${d > 1 ? 's' : ''} could hit it` } : { r, kind: 'ok', icon: '✓', text: 'lands out of reach of enemies' };
     }
     const FACES = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
     function refresh() {
@@ -119,29 +136,31 @@
         banner.replaceChildren(h('div', { class: 'banner' }, t, h('br'), h('button', { class: 'btn', onclick: ctx.restart }, 'Play again'))); ctx.finish(w < cfg.humans);
       } else msg.textContent = `${nm}'s turn — ` + (!humanTurn() ? 'thinking…' : canPick.length ? 'tap a glowing token to move it' : 'roll the dice');
       rollBtn.disabled = over || busy || !humanTurn() || canPick.length > 0;
-      coach.innerHTML = humanTurn() && !over ? '<b>Think first:</b> which piece should you move, and why? Is it safer to advance, to capture, or to bring a new piece out?' : '&nbsp;';
+      if (humanTurn() && canPick.length && !over) coach.innerHTML = '<b>Your choices</b> (dashed circles show where each token would land):<br>' + canPick.map((t) => { const oc = outcome(t); return `${oc.icon} Token ${t + 1} ${oc.text}`; }).join('<br>') + '<br><i>Which piece should you move, and why?</i>';
+      else coach.innerHTML = humanTurn() && !over ? '<b>Think first:</b> which piece should you move, and why? Is it safer to advance, to capture, or to bring a new piece out?' : '&nbsp;';
       draw();
     }
     async function doRoll() {
       busy = true; refresh();
       for (let i = 0; i < 7; i++) { diceEl.textContent = FACES[Games.rand(6)]; await Games.sleep(70); if (dead) return; }
-      rolled = 1 + Games.rand(6); diceEl.textContent = FACES[rolled - 1]; diceEl.title = String(rolled);
+      Games.sound('dice'); rolled = 1 + Games.rand(6); diceEl.textContent = FACES[rolled - 1]; diceEl.title = String(rolled);
       const opts = movable(s, rolled);
       if (s.sixes >= 2 && rolled === 6) { // third six in a row: turn is lost
         msg.textContent = 'Three sixes in a row — turn lost!'; await Games.sleep(900); if (dead) return;
         s = { ...pass(s, 0), sixes: 0 }; return next();
       }
       if (!opts.length) { msg.textContent = `Rolled ${rolled} — no legal move.`; await Games.sleep(900); if (dead) return; s = pass(s, rolled); return next(); }
-      if (humanTurn()) { canPick = opts; busy = false; msg.textContent = `You rolled ${rolled}! Tap a glowing token.`; refresh(); msg.textContent = `You rolled ${rolled}! Tap a glowing token.`; if (opts.length === 1) { await Games.sleep(350); if (!dead && canPick.length) pick(opts[0]); } return; }
+      if (humanTurn()) { canPick = opts; busy = false; msg.textContent = `You rolled ${rolled}! Tap a glowing token.`; refresh(); msg.textContent = `You rolled ${rolled}! Tap a glowing token.`; if (opts.length === 1) { await Games.sleep(900); if (!dead && canPick.length) pick(opts[0]); } return; }
       await Games.sleep(450); if (dead) return;
       return doMove(choose(s, rolled, cfg.level));
     }
     async function doMove(t) {
       busy = true; canPick = []; const seat = s.turn, from = s.pos[seat][t], r = move(s, t, rolled);
       const steps = from < 0 ? [0] : Array.from({ length: rolled }, (_, i) => from + i + 1);
-      for (const p of steps) { shown = { seat, t, p }; draw(); await Games.sleep(150); if (dead) return; }
+      for (const p of steps) { shown = { seat, t, p }; Games.sound('tick'); draw(); await Games.sleep(150); if (dead) return; }
       shown = null; s = r.state;
-      if (r.captured.length) { msg.textContent = `Captured ${r.captured.length} token${r.captured.length > 1 ? 's' : ''}! They go back to base.`; refresh(); await Games.sleep(700); if (dead) return; }
+      if (r.finished) Games.sound('good');
+      if (r.captured.length) { Games.sound('capture'); msg.textContent = `Captured ${r.captured.length} token${r.captured.length > 1 ? 's' : ''}! They go back to base.`; refresh(); await Games.sleep(700); if (dead) return; }
       next();
     }
     function pick(t) { if (over || !humanTurn() || !canPick.includes(t)) return; doMove(t); }

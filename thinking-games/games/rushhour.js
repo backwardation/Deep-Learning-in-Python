@@ -97,7 +97,7 @@
       board.onpointermove = (ev) => { const cur = (car.horiz ? ev.clientX : ev.clientY) * drag.scale; drag.off = Math.max(-drag.lo * C, Math.min(drag.hi * C, cur - drag.start)); draw(); };
       board.onpointerup = board.onpointercancel = () => {
         const d = Math.round(drag.off / C); drag.off = 0; const mv = { i, d }; drag = null; board.onpointermove = board.onpointerup = board.onpointercancel = null;
-        if (d) { history.push(cars); cars = shift(cars, mv); moves++; check(); } draw(); status();
+        if (d) { history.push(cars); cars = shift(cars, mv); moves++; Games.sound('move'); check(); } draw(); status();
       };
     }
     function status() { msg.textContent = won ? `Solved in ${moves} moves!` : `Puzzle ${idx + 1} of ${PZ.length} · ${LEVELS[PZ[idx].level].name} · moves: ${moves} · best possible: ${PZ[idx].par}`; undoBtn.disabled = !history.length || won; hintBtn.disabled = won; }
@@ -116,7 +116,7 @@
       coach.innerHTML = c.id === 'X' ? '<b>Hint:</b> the red car can slide now!' : '<b>Hint:</b> try the highlighted car. Ask: <i>why does moving it help the cars behind it?</i>';
     }
     function load(i) {
-      idx = i; cars = parse(PZ[i].s); moves = 0; won = false; hintMove = null; history = []; banner.replaceChildren();
+      idx = i; ctx.newRound(); cars = parse(PZ[i].s); moves = 0; won = false; hintMove = null; history = []; banner.replaceChildren();
       coach.innerHTML = '<b>Think first:</b> which obstacle must you move first to create a path?'; drawPicker(); draw(); status();
     }
     load(0);

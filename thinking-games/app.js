@@ -106,6 +106,26 @@
       h('div', { class: 'tb-title' }, title), h('div', { class: 'tb-extra' }, extra));
   }
 
+  function muteBtn() {
+    const b = h('button', { class: 'btn ghost', 'aria-label': 'Sound on or off', title: 'Sound on/off' });
+    const draw = () => { b.textContent = Games.muted ? '🔇' : '🔊'; b.setAttribute('aria-pressed', String(!Games.muted)); };
+    b.addEventListener('click', () => { Games.setMuted(!Games.muted); draw(); Games.sound('select'); }); draw(); return b;
+  }
+
+  // Questions to talk through after a game ends.
+  const REFLECT = {
+    chess: ['Which move are you proudest of? What made it good?', 'Was there a moment you saw your opponent’s plan coming? What gave it away?', 'If you played this game again, what would you do differently in the opening?'],
+    blokus: ['When did you start running out of space? Could you have seen it coming?', 'Which big piece was hardest to fit, and why?', 'Did you block someone on purpose? How did it change the game?'],
+    rushhour: ['Which car did you have to move first? How did you work that out?', 'Did you get stuck in a dead end? What did you learn from it?', 'Could you solve it again in fewer moves?'],
+    qwirkle: ['What was your best-scoring move? Why did it score so well?', 'Did you ever keep a tile back to use later? Was that a good plan?', 'Which pattern was easier to spot — colours or shapes?'],
+    ayo: ['Which move captured the most seeds? How did you count it out?', 'Did your opponent ever capture seeds you left unprotected?', 'When is it smart to keep lots of seeds in one pit?'],
+    ludo: ['Which choice of piece was the hardest? What did you decide and why?', 'When did luck help you, and when did good decisions help you?', 'How did you feel when a token was sent home — and what did you do next?'],
+    draughts: ['Did you ever give away a piece by accident? What would have protected it?', 'How did you make your first king?', 'Was there a move that forced your opponent into a trap?'],
+    scrabble: ['Which word are you proudest of? Did you learn a new word today?', 'When did a bonus square make a big difference?', 'Were there letters that were hard to use? How could you plan for them?'],
+    jenga: ['Which blocks felt safest to pull? What did you look for?', 'When did the tower start to wobble? What changed?', 'If you played again, how would you choose differently?'],
+    morabaraba: ['When did you make your first mill? How did you set it up?', 'Did you block a mill just in time? What did you notice?', 'Is it better to place cows on the outer or inner square? Why?'],
+  };
+
   // ---------- play ----------
   function playScreen(g) {
     document.title = `${g.title} — Think Ahead`;
@@ -120,12 +140,23 @@
     const start = () => {
       if (stop) try { stop(); } catch {}
       stage.replaceChildren();
-      const ctx = { finish: (won) => record(g.id, won), restart: start };
+      let done = false;
+      const ctx = {
+        restart: start,
+        newRound: () => { done = false; stage.querySelectorAll('.reflect').forEach((x) => x.remove()); },
+        finish: (won) => {
+          if (done) return; done = true; // a game may re-render its end state; count it once
+          record(g.id, won);
+          Games.sound(won ? 'win' : 'lose'); if (won) Games.confetti();
+          const qs = REFLECT[g.id] || [];
+          if (qs.length) stage.append(h('div', { class: 'reflect' }, h('h3', {}, '💬 Talk about it'), h('ol', {}, qs.map((q) => h('li', {}, q)))));
+        },
+      };
       stop = g.mount(stage, cfg, ctx);
     };
     cleanup = () => stop && stop();
     app.append(
-      topbar(g.title, () => go(`#/game/${g.id}`), h('button', { class: 'btn ghost', onclick: start }, '↻ New game')),
+      topbar(g.title, () => go(`#/game/${g.id}`), h('span', {}, muteBtn(), h('button', { class: 'btn ghost', onclick: start }, '↻ New game'))),
       h('main', { class: 'wrap play' }, stage, h('aside', { class: 'side' }, tipBox, rulesBox)));
     start();
   }

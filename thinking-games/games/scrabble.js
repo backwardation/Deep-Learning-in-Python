@@ -198,21 +198,25 @@
       const my = humanTurn() && !busy && !over;
       B.play.disabled = !my || !tentative.length || swapMode; B.recall.disabled = !my || !tentative.length; B.shuffle.disabled = !my || swapMode;
       B.swap.disabled = !my || st.bag.length < 7 || !!tentative.length; B.swap.textContent = swapMode ? (swapSel.size ? 'Confirm swap' : 'Cancel swap') : 'Swap tiles'; B.pass.disabled = !my || !!tentative.length || swapMode; B.hint.disabled = !my || swapMode;
-      coach.innerHTML = my ? '<b>Think first:</b> how can you use the letters you have to make the best possible word? Look for the coloured bonus squares!' : '&nbsp;';
+      if (my && tentative.length && dict) {
+        const ev = evaluate(st.board, tentative, dict);
+        if (ev.ok) coach.innerHTML = `<span class="preview">✓ ${ev.words.map((w) => `${w.word.toUpperCase()} (${w.score})`).join(' + ')}${ev.bingo ? ' + 50 bingo!' : ''} = ${ev.score} points.</span> Could a bonus square make it worth more?`;
+        else coach.innerHTML = `<span class="preview bad">✗ Not yet:</span> ${ev.reason}`;
+      } else coach.innerHTML = my ? '<b>Think first:</b> how can you use the letters you have to make the best possible word? Look for the coloured bonus squares!' : '&nbsp;';
       drawBoard(); drawRack();
     }
     function place(r, c) {
       if (!humanTurn() || busy || selTile < 0 || swapMode) return;
       const l = rackNow()[selTile];
       if (l === '?') { picker.style.display = 'flex'; picker.replaceChildren(h('span', { class: 'hint' }, 'Blank tile — choose a letter:'), ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((ch) => h('button', { class: 'btn sm', onclick: () => { picker.style.display = 'none'; tentative.push({ r, c, l: '?', ch }); selTile = -1; refresh(); } }, ch))); return; }
-      tentative.push({ r, c, l, ch: l }); selTile = -1; hintPlay = null; note = ''; refresh();
+      tentative.push({ r, c, l, ch: l }); Games.sound('select'); selTile = -1; hintPlay = null; note = ''; refresh();
     }
     function submit() {
       const ev = evaluate(st.board, tentative, dict);
-      if (!ev.ok) { note = '⚠ ' + ev.reason + ' — adjust your tiles and try again.'; refresh(); return; }
+      if (!ev.ok) { note = '⚠ ' + ev.reason + ' — adjust your tiles and try again.'; Games.sound('error'); refresh(); return; }
       apply(applyPlay(st, tentative, ev.score, `${cfg.humans > 1 ? `Player ${st.turn + 1}` : 'You'}: ${ev.words.map((w) => `${w.word.toUpperCase()} (${w.score})`).join(', ')}${ev.bingo ? ' + 50 bingo bonus!' : ''} = ${ev.score}`), `+${ev.score} points!`); tentative = [];
     }
-    function apply(next, text) { st = next; tentative = []; selTile = -1; hintPlay = null; swapMode = false; swapSel.clear(); picker.style.display = 'none'; note = text || ''; busy = false; refresh(); setTimeout(aiTurn, 50); }
+    function apply(next, text) { Games.sound(next.last && next.last.length ? (next.last.length >= 5 ? 'good' : 'move') : 'select'); st = next; tentative = []; selTile = -1; hintPlay = null; swapMode = false; swapSel.clear(); picker.style.display = 'none'; note = text || ''; busy = false; refresh(); setTimeout(aiTurn, 50); }
     function toggleSwap() {
       if (!swapMode) { swapMode = true; swapSel.clear(); refresh(); return; }
       if (swapSel.size) { const rk = rackNow(); apply(exchange(st, [...swapSel].map((i) => rk[i])), 'You swapped tiles.'); } else { swapMode = false; refresh(); }
